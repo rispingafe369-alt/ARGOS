@@ -36758,11 +36758,46 @@ function openFicha(series,vehicle,service=null){
   showScreen("ficha");
 }
 
+function historyCompositionDetails(series, vehicle, branchValue=""){
+  const key=normalizeFleetValue(series);
+  let unit=null;
+  if(String(vehicle??"").trim()){
+    try{unit=getFleetUnit(series,vehicle)}catch(e){unit=null}
+  }
+  const explicitBranch=String(branchValue??"").trim();
+  const branch=explicitBranch || String(unit?.rama??"").trim();
+
+  // 453 tiene dos composiciones con la misma numeración de rama.
+  // Sin vehículo no es seguro deducir si es TL100 (4) o TL200 (8).
+  if(key==="453" && !unit){
+    return {unit:null,branch,coaches:""};
+  }
+
+  let seriesData=null;
+  try{seriesData=getSeriesData(series)}catch(e){seriesData=null}
+  const candidates=[
+    unit?.numeroCoches,
+    unit?.tech?.numeroCoches,
+    unit?.subserie,
+    unit?.cocheTipo,
+    seriesData?.numeroCoches,
+    seriesData?.subseries
+  ];
+  let coaches="";
+  for(const candidate of candidates){
+    const match=String(candidate??"").match(/(?:^|[^0-9])(4|6|8)\s*coches?\b/i);
+    if(match){coaches=match[1];break;}
+  }
+  return {unit,branch,coaches};
+}
+
 function card(s){
   const notes=[...(s.notesEntries||[]),s.notes||""].filter(Boolean);
   const incidents=[...(s.incidentsEntries||[]),s.incidents||""].filter(Boolean);
   const label=s.train?`Tren ${esc(s.train)}`:"Sin número de tren";
-  return `<article class="history-card history-card-clickable" data-service-id="${esc(s.id||"")}" tabindex="0" role="button" aria-label="Ver ficha de ${label}"><div class="history-top"><span class="train-number">${label}</span><span class="service-date">${esc(formatDateDMY(s.date)||"—")}</span></div><div class="route">${esc(s.origin)} → ${esc(s.destination)}</div><div class="service-meta">Serie ${esc(s.series)}${s.vehicle?" · Vehículo "+esc(s.vehicle):""}${s.branch?" · Rama "+esc(s.branch):""}${s.product?" · "+esc(s.product):""}${s.kilometres?" · "+esc(s.kilometres)+" km":""}</div>${notes.length?`<div class="service-meta"><b>Anotaciones:</b> ${notes.map(esc).join(" · ")}</div>`:""}${incidents.length?`<div class="service-meta"><b>Incidencias:</b> ${incidents.map(esc).join(" · ")}</div>`:""}<div class="history-open-hint">Toca para ver ficha ›</div></article>`;
+  const composition=historyCompositionDetails(s.series,s.vehicle,s.branch);
+  const branchLabel=composition.branch?`Rama ${composition.branch}${composition.coaches?` · ${composition.coaches} coches`:""}`:"";
+  return `<article class="history-card history-card-clickable" data-service-id="${esc(s.id||"")}" tabindex="0" role="button" aria-label="Ver ficha de ${label}"><div class="history-top"><span class="train-number">${label}</span><span class="service-date">${esc(formatDateDMY(s.date)||"—")}</span></div><div class="route">${esc(s.origin)} → ${esc(s.destination)}</div><div class="service-meta">Serie ${esc(s.series)}${s.vehicle?" · Vehículo "+esc(s.vehicle):""}${branchLabel?" · "+esc(branchLabel):s.branch?" · Rama "+esc(s.branch):""}${s.product?" · "+esc(s.product):""}${s.kilometres?" · "+esc(s.kilometres)+" km":""}</div>${notes.length?`<div class="service-meta"><b>Anotaciones:</b> ${notes.map(esc).join(" · ")}</div>`:""}${incidents.length?`<div class="service-meta"><b>Incidencias:</b> ${incidents.map(esc).join(" · ")}</div>`:""}<div class="history-open-hint">Toca para ver ficha ›</div></article>`;
 }
 function renderHistory(){
   const list=$("historyList");if(!list)return;
