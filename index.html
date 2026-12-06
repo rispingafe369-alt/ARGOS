@@ -331,6 +331,16 @@ body.dark .welcome-card{background:linear-gradient(135deg,#242126 0%,#30212b 100
 body.dark .last-time-select{background:var(--card);color:#fff}
 body.dark .drawer-backdrop{background:rgba(0,0,0,.58)}
 
+/* ARGOS V4 · cambio de matrícula de acceso */
+.argos-current-matricula{display:flex;align-items:center;min-height:44px;padding:0 13px;border:1px solid var(--line);border-radius:12px;background:var(--soft);font-weight:900;letter-spacing:.12em;color:var(--renfe)}
+.argos-matricula-message{min-height:18px;margin:9px 0 0;font-size:12px;font-weight:800;color:var(--muted)}
+.argos-matricula-message.ok{color:#16804b}
+.argos-matricula-message.error{color:#b42318}
+.argos-matricula-help{display:block;margin-top:8px;color:var(--muted);font-size:11px;line-height:1.45}
+.argos-access-matricula-card input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:0 13px;background:var(--card);color:var(--ink);font:inherit;letter-spacing:.12em}
+.argos-access-matricula-card input:focus{outline:2px solid rgba(91,6,74,.15);border-color:var(--renfe)}
+.argos-access-matricula-card button:disabled{opacity:.6;cursor:wait}
+
 /* ===== AJUSTES ESCRITORIO ===== */
 @media(min-width:601px){
   .argos-home{
@@ -3960,12 +3970,14 @@ button,
       <div class="product-select-wrap" id="productSelectWrap">
         <select id="product" class="product-select-native" aria-hidden="true" tabindex="-1">
           <option value="">Selecciona un producto</option>
-          <option>AVE</option><option>ALVIA</option><option>EUROMED</option>
-          <option>INTERCITY</option><option>AVLO</option><option>Cercanías</option>
-          <option>Media Distancia</option><option>Regional</option><option>Regional Exprés</option>
-          <option>Trambahía</option><option>Proximidad</option><option>AVANT</option>
-          <option>Cercanías AM</option><option>Media Distancia AM</option><option>Rodalies</option>
-          <option>Turístico</option><option>Mercancías</option><option>Charter</option><option>Otro</option>
+          <option value="AVE">AVE</option>
+          <option value="AVLO">AVLO</option>
+          <option value="INTERCITY">INTERCITY</option>
+          <option value="AVANT">AVANT</option>
+          <option value="Regional">REGIONAL</option>
+          <option value="Cercanías">CERCANÍAS</option>
+          <option value="Trambahía">TRAMBAHÍA</option>
+          <option value="Charter">CHARTER</option>
         </select>
         <button id="productSelectTrigger" class="product-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
           <span id="productSelectValue" class="product-select-placeholder">Selecciona un producto</span>
@@ -4378,6 +4390,20 @@ button,
       <div class="setting-group"><label for="userName">Nombre del usuario</label><input id="userName" type="text" maxlength="60" placeholder="Tu nombre"></div>
       <div class="setting-group"><label for="userJob">Puesto en Renfe</label><input id="userJob" type="text" maxlength="80" placeholder="Ej. Maquinista"></div>
       <button id="saveProfile" class="save-settings" type="button">Guardar perfil</button>
+    </div>
+    <div class="setting-card argos-access-matricula-card">
+      <div><strong>Matrícula de acceso</strong><span>Cambia la matrícula que utilizas para entrar en ARGOS. Tus servicios y tu perfil se conservan.</span></div>
+      <div class="setting-group">
+        <label>Matrícula actual</label>
+        <div id="argosCurrentMatricula" class="argos-current-matricula">—</div>
+      </div>
+      <div class="setting-group">
+        <label for="argosNewMatricula">Nueva matrícula Renfe</label>
+        <input id="argosNewMatricula" type="tel" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="7 números">
+      </div>
+      <button id="argosChangeMatriculaBtn" class="save-settings" type="button">Cambiar matrícula</button>
+      <p id="argosChangeMatriculaMessage" class="argos-matricula-message" role="status" aria-live="polite"></p>
+      <small class="argos-matricula-help">El cambio actualiza también las credenciales de acceso. Como ARGOS utiliza un correo interno, Supabase debe permitir cambiar el correo sin confirmación por email.</small>
     </div>
     <div class="setting-card">
       <div><strong>Apariencia</strong><span>Selecciona el tema de ARGOS.</span></div>
@@ -5391,6 +5417,7 @@ window.showScreen=function(id){
         if(box)box.classList.remove('visible');
         if(hint)hint.textContent='Se detecta automáticamente al introducir el vehículo · también puedes escribirla directamente.';
       }
+      document.dispatchEvent(new CustomEvent('argos:branch-updated'));
     };
 
     function automaticBranch(){
@@ -7045,17 +7072,30 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
   function incidentItems(s){
     if(!s)return[];
     const out=[];
-    const raw=Array.isArray(s.incidentsEntries)
-      ? s.incidentsEntries
-      : String(s.incidents??'').split(/\n+/).filter(Boolean);
+    const seen=new Set();
+    const add=(raw,solved)=>{
+      const text=String(raw??'').trim();
+      const key=normalizeText(text);
+      if(!text||!key||seen.has(key))return;
+      seen.add(key);
+      out.push({text,solved:solved===true});
+    };
 
-    raw.forEach(x=>{
-      const text=x&&typeof x==='object'
-        ? String(x.text??x.value??x.description??'').trim()
-        : String(x??'').trim();
-      if(!text)return;
-      out.push({text,solved:!!(x&&typeof x==='object'&&x.solved===true)});
-    });
+    // Primero respetamos el estado detallado (incluido solved=true) de la
+    // lista estructurada, cuando exista.
+    if(Array.isArray(s.incidentsEntries)){
+      s.incidentsEntries.forEach(x=>{
+        const text=x&&typeof x==='object'
+          ? (x.text??x.value??x.description??'')
+          : x;
+        add(text,!!(x&&typeof x==='object'&&x.solved===true));
+      });
+    }
+
+    // Registros antiguos o parcialmente migrados pueden tener la lista vacía
+    // o incompleta y conservar el texto en incidents. Añadimos lo que falte.
+    String(s.incidents??'').split(/\n+/).map(x=>x.trim()).filter(Boolean)
+      .forEach(text=>add(text,false));
     return out;
   }
 
@@ -7159,10 +7199,16 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     if(!series||!branch||series.dataset.previousIncidentsV45==='1')return;
     series.dataset.previousIncidentsV45='1';
 
+    const vehicle=$('vehicle');
     ['input','change'].forEach(ev=>{
-      series.addEventListener(ev,()=>setTimeout(render,30));
-      branch.addEventListener(ev,()=>setTimeout(render,30));
+      series.addEventListener(ev,()=>setTimeout(render,45));
+      branch.addEventListener(ev,()=>setTimeout(render,45));
+      // updateBranchBox rellena branch.value al escribir el vehículo, pero
+      // asignar .value por JavaScript no dispara MutationObserver ni input.
+      vehicle?.addEventListener(ev,()=>setTimeout(render,60));
     });
+    $('serviceForm')?.addEventListener('reset',()=>setTimeout(render,80));
+    document.addEventListener('argos:branch-updated',()=>setTimeout(render,0));
 
     ['input','change'].forEach(ev=>{
       $('incidents')?.addEventListener(ev,()=>setTimeout(render,30));
@@ -8306,6 +8352,10 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
 
   function digits(v){return String(v??'').replace(/\D/g,'')}
   function norm(v){return digits(v).replace(/^0+/,'')||''}
+  function normalizeText(v){
+    return String(v??'').trim().toLocaleLowerCase('es-ES')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  }
 
   function compositions(service){
     const out=[];
@@ -8447,29 +8497,25 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
 
     const service=all[pos];
     let entries=Array.isArray(service.incidentsEntries)
-      ? service.incidentsEntries.map(x=>x)
-      : String(service.incidents??'').split(/\n+/).map(t=>t.trim()).filter(Boolean);
-
-    if(ref.index>=0&&entries[ref.index]!==undefined){
-      const old=entries[ref.index];
-      if(old&&typeof old==='object'){
-        entries[ref.index]={...old,solved:true};
-      }else{
-        entries[ref.index]={text:String(old??ref.text),solved:true};
-      }
+      ? service.incidentsEntries.map(x=>x&&typeof x==='object'?{...x}:{text:String(x??''),solved:false})
+      : [];
+    const seenLegacy=new Set(entries.map(x=>normalizeText(x&&typeof x==='object'?(x.text??x.value??''):x)).filter(Boolean));
+    String(service.incidents??'').split(/\n+/).map(t=>t.trim()).filter(Boolean).forEach(t=>{
+      const k=normalizeText(t);
+      if(k&&!seenLegacy.has(k)){entries.push({text:t,solved:false});seenLegacy.add(k)}
+    });
+    let index=Number(ref.index);
+    const wanted=normalizeText(ref.text);
+    const entryKey=x=>normalizeText(x&&typeof x==='object'?(x.text??x.value??x.description??''):x);
+    if(!Number.isInteger(index)||index<0||index>=entries.length||entryKey(entries[index])!==wanted){
+      index=entries.findIndex(x=>entryKey(x)===wanted&&!(x&&typeof x==='object'&&x.solved===true));
+    }
+    if(index>=0&&entries[index]!==undefined){
+      const old=entries[index];
+      if(old&&typeof old==='object')entries[index]={...old,solved:true};
+      else entries[index]={text:String(old??ref.text),solved:true};
     }else{
-      const idx=entries.findIndex(x=>{
-        const t=x&&typeof x==='object'?String(x.text??x.value??''):String(x??'');
-        return t.trim()===ref.text.trim();
-      });
-      if(idx>=0){
-        const old=entries[idx];
-        entries[idx]=old&&typeof old==='object'
-          ? {...old,solved:true}
-          : {text:String(old??ref.text),solved:true};
-      }else{
-        entries.push({text:ref.text,solved:true});
-      }
+      entries.push({text:ref.text,solved:true});
     }
 
     all[pos]={
@@ -9881,60 +9927,80 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
 <!-- Conserva íntegramente el filtro de productos V29 -->
 
 <!-- ARGOS V27 · PRODUCTOS DEFINIDOS POR SERIE -->
-<script id="argos-product-by-series-v27">
+<script id="argos-product-by-series-v4">
 (function(){
   'use strict';
 
-  /*
-   * V27: tabla definitiva basada en la clasificación indicada por Pablo.
-   * CHARTER aparece SIEMPRE para todas las series clasificadas.
-   * Las series con "TODOS EXCEPTO" muestran todos los productos salvo los excluidos.
-   */
-  const ALL_PRODUCTS=[
-    'AVE','ALVIA','EUROMED','INTERCITY','AVLO','Cercanías',
-    'Media Distancia','Regional','Regional Exprés','Trambahía','Proximidad',
-    'AVANT','Cercanías AM','Media Distancia AM','Rodalies','Turístico',
-    'Mercancías','Charter','Otro'
+  /* Catálogo vigente solicitado: ocho productos, sin categorías antiguas. */
+  const PRODUCTS=[
+    {value:'AVE',label:'AVE'},
+    {value:'AVLO',label:'AVLO'},
+    {value:'INTERCITY',label:'INTERCITY'},
+    {value:'AVANT',label:'AVANT'},
+    {value:'Regional',label:'REGIONAL'},
+    {value:'Cercanías',label:'CERCANÍAS'},
+    {value:'Trambahía',label:'TRAMBAHÍA'},
+    {value:'Charter',label:'CHARTER'}
   ];
 
+  /*
+   * Productos compatibles por serie. CHARTER se añade siempre, como opción
+   * para servicios especiales. Las series 453 y 801 quedan diferenciadas.
+   */
   const MAP={
-    '100':['AVE','AVLO','EUROMED','INTERCITY','AVANT'],
-    '102':['AVE','AVLO','EUROMED','INTERCITY','AVANT'],
-    '103':['AVE','AVLO','EUROMED','INTERCITY'],
+    '100':['AVE','AVLO','INTERCITY','AVANT'],
+    '102':['AVE','AVLO','INTERCITY','AVANT'],
+    '103':['AVE','AVLO','INTERCITY'],
     '104':['AVANT'],
-    '106':['AVE','AVLO','EUROMED','INTERCITY','AVANT'],
-    '112':['AVE','AVLO','EUROMED','INTERCITY','AVANT'],
+    '106':['AVE','AVLO','INTERCITY'],
+    '112':['AVE','AVLO','INTERCITY','AVANT'],
     '114':['AVANT'],
-    '120':['ALVIA','EUROMED','INTERCITY','AVANT'],
-    '121':['ALVIA','EUROMED','INTERCITY','AVANT'],
-    '130':['ALVIA','EUROMED','INTERCITY','AVANT'],
-    '730':['ALVIA','EUROMED','INTERCITY','AVANT'],
-
-    /* Todos excepto AVE, AVLO, EUROMED, INTERCITY, AVANT,
-       Trambahía, Cercanías AM, Media Distancia AM y Mercancías. */
-    '446':['Cercanías','Media Distancia','Regional','Regional Exprés','Proximidad','Rodalies','Turístico','Otro'],
-    '450':['Cercanías','Media Distancia','Regional','Regional Exprés','Proximidad','Rodalies','Turístico','Otro'],
-    '451':['Cercanías','Media Distancia','Regional','Regional Exprés','Proximidad','Rodalies','Turístico','Otro'],
-
-    '449':['Media Distancia','Regional','Regional Exprés','Proximidad'],
+    '120':['INTERCITY','AVANT'],
+    '121':['AVANT'],
+    '130':['INTERCITY','AVANT'],
+    '251':[],
+    '252':['INTERCITY'],
+    '253':[],
+    '256':[],
+    '333':[],
+    '334':[],
+    '440':['Cercanías','Regional'],
+    '446':['Cercanías'],
+    '447':['Cercanías'],
+    '448':['Regional'],
+    '449':['Regional'],
+    '450':['Cercanías'],
+    '451':['Cercanías'],
     '453':['Cercanías'],
-    '463':['Cercanías','Rodalies'],
-    '464':['Cercanías','Rodalies'],
-    '465':['Cercanías','Rodalies'],
+    '463':['Cercanías'],
+    '464':['Cercanías'],
+    '465':['Cercanías'],
+    '470':['Regional'],
+    '594':['Regional'],
+    '598':['Regional'],
+    '599':['Regional'],
+    '730':['INTERCITY','AVANT'],
     '801':['Trambahía']
   };
-
-  const CHARTER='Charter';
 
   function norm(v){
     return String(v??'').replace(/\D/g,'').replace(/^0+/,'')||'';
   }
-
-  function allowedForSeries(seriesValue){
-    const key=norm(seriesValue);
-    if(!Object.prototype.hasOwnProperty.call(MAP,key))return null;
-    return new Set(MAP[key].concat(CHARTER).map(x=>x.toLowerCase()));
+  function textKey(v){
+    return String(v??'').trim().toLocaleLowerCase('es-ES')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   }
+  function productsForSeries(seriesValue){
+    const key=norm(seriesValue);
+    const base=Object.prototype.hasOwnProperty.call(MAP,key)
+      ? MAP[key].slice()
+      : [];
+    if(!base.some(x=>textKey(x)===textKey('Charter')))base.push('Charter');
+    return PRODUCTS.filter(p=>base.some(x=>textKey(x)===textKey(p.value)));
+  }
+  window.ARGOS_PRODUCTS_BY_SERIES=MAP;
+  window.ARGOS_PRODUCT_CATALOG=PRODUCTS;
+  window.ARGOS_PRODUCTS_FOR_SERIES=productsForSeries;
 
   function apply(){
     const series=document.getElementById('series');
@@ -9943,37 +10009,22 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     const value=document.getElementById('productSelectValue');
     if(!series||!select||!box)return;
 
-    const allowedSet=allowedForSeries(series.value);
+    const allowed=productsForSeries(series.value).map(p=>textKey(p.value));
     const current=select.value;
-
-    /* El select nativo sigue siendo la fuente de verdad. */
     Array.from(select.options).forEach(opt=>{
-      if(opt.value===''){
-        opt.hidden=false;
-        return;
-      }
-      const text=String(opt.textContent||'').trim().toLowerCase();
-      opt.hidden=!!allowedSet&&!allowedSet.has(text);
+      if(!opt.value){opt.hidden=false;return;}
+      opt.hidden=!allowed.includes(textKey(opt.value));
     });
-
-    /* Si la serie está clasificada y el producto actual ya no vale, limpiarlo. */
-    if(allowedSet&&current){
-      const selected=select.options[select.selectedIndex];
-      const selectedText=String(selected?.textContent||'').trim().toLowerCase();
-      if(!allowedSet.has(selectedText)){
-        select.value='';
-        select.dispatchEvent(new Event('change',{bubbles:true}));
-      }
+    if(current&&!allowed.includes(textKey(current))){
+      select.value='';
+      select.dispatchEvent(new Event('change',{bubbles:true}));
     }
-
-    /* El desplegable personalizado visible. */
     Array.from(box.querySelectorAll('.product-option')).forEach(btn=>{
-      const text=String(btn.textContent||'').trim().toLowerCase();
-      const visible=!allowedSet||text==='selecciona un producto'||allowedSet.has(text);
+      const optionText=textKey(btn.textContent);
+      const visible=optionText===textKey('Selecciona un producto')||allowed.includes(optionText);
       btn.style.display=visible?'flex':'none';
       btn.setAttribute('aria-hidden',visible?'false':'true');
     });
-
     if(value&&!select.value){
       value.textContent='Selecciona un producto';
       value.classList.add('product-select-placeholder');
@@ -9983,26 +10034,16 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
   function setup(){
     const series=document.getElementById('series');
     const box=document.getElementById('productOptions');
-    if(!series||!box)return;
-    if(series.dataset.productSeriesV27==='1')return;
-    series.dataset.productSeriesV27='1';
-
-    series.addEventListener('input',apply);
-    series.addEventListener('change',apply);
-    apply();
-
-    /* ARGOS puede reconstruir el desplegable personalizado; en ese caso
-       volvemos a aplicar el filtro automáticamente. */
-    const observer=new MutationObserver(function(){apply();});
+    if(!series||!box||series.dataset.productSeriesV4==='1')return;
+    series.dataset.productSeriesV4='1';
+    ['input','change'].forEach(ev=>series.addEventListener(ev,apply));
+    const observer=new MutationObserver(apply);
     observer.observe(box,{childList:true,subtree:true});
+    apply();
   }
-
-  if(document.readyState==='loading'){
-    document.addEventListener('DOMContentLoaded',setup,{once:true});
-  }else{
-    setup();
-  }
-  window.addEventListener('load',function(){setup();apply();},{once:true});
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setup,{once:true});
+  else setup();
+  window.addEventListener('load',()=>{setup();apply();},{once:true});
 })();
 </script>
 <style id="argos-quarter-mobile-v2">
@@ -10984,12 +11025,21 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     };
   }
 
-  function productOptions(current){
-    const select=$('product');
-    if(!select)return '<option value="">Sin producto</option>';
-    const opts=Array.from(select.options).map(o=>({value:o.value,text:o.textContent}));
-    if(current&&!opts.some(o=>o.value===current))opts.push({value:current,text:current});
-    return opts.map(o=>`<option value="${esc(o.value)}" ${o.value===current?'selected':''}>${esc(o.text)}</option>`).join('');
+  function productOptions(current,series){
+    const catalog=Array.isArray(window.ARGOS_PRODUCT_CATALOG)?window.ARGOS_PRODUCT_CATALOG:[];
+    const allowed=typeof window.ARGOS_PRODUCTS_FOR_SERIES==='function'
+      ? window.ARGOS_PRODUCTS_FOR_SERIES(series)
+      : catalog;
+    const opts=allowed.map(p=>({value:p.value,text:p.label,disabled:false}));
+    const isAllowed=opts.some(o=>o.value===current);
+    if(current&&!isAllowed){
+      // Los servicios antiguos conservan su producto si no se edita; no se
+      // ofrece como opción nueva para evitar reintroducir categorías retiradas.
+      opts.unshift({value:current,text:`${current} · producto anterior`,disabled:true});
+    }
+    return '<option value="">Selecciona un producto</option>'+opts.map(o=>
+      `<option value="${esc(o.value)}" ${o.value===current?'selected':''} ${o.disabled?'disabled':''}>${esc(o.text)}</option>`
+    ).join('');
   }
 
   function closeModal(){
@@ -11039,7 +11089,7 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
           </div>
           <div class="argos-service-edit-field">
             <label for="argosEditProduct">Producto</label>
-            <select id="argosEditProduct">${productOptions(v.product)}</select>
+            <select id="argosEditProduct">${productOptions(v.product,v.series)}</select>
           </div>
           <div class="argos-service-edit-field">
             <label for="argosEditOrigin">Origen</label>
@@ -11084,6 +11134,14 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     });
     $('argosEditSeries').addEventListener('input',e=>{
       e.target.value=e.target.value.replace(/\D/g,'').slice(0,3);
+      const product=$('argosEditProduct');
+      if(product){
+        const previous=product.value;
+        const permitted=typeof window.ARGOS_PRODUCTS_FOR_SERIES==='function'
+          ? window.ARGOS_PRODUCTS_FOR_SERIES(e.target.value).some(p=>p.value===previous)
+          : true;
+        product.innerHTML=productOptions(permitted?previous:'',e.target.value);
+      }
     });
 
     $('argosServiceEditSave').onclick=()=>{
@@ -13868,6 +13926,18 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     });
     return [...active.values()];
   }
+  function writeableIncidentEntries(service){
+    const base=Array.isArray(service?.incidentsEntries)
+      ? service.incidentsEntries.map(x=>x&&typeof x==='object'?{...x}:{text:String(x??''),solved:false})
+      : [];
+    const known=new Set(base.map(x=>normalizeText(x&&typeof x==='object'?(x.text??x.value??x.description??''):x)).filter(Boolean));
+    // Añade las incidencias que todavía estén únicamente en el campo antiguo.
+    allEntries(service,'incidents').forEach(item=>{
+      const k=normalizeText(item.text);
+      if(k&&!known.has(k)){base.push({text:item.text,solved:item.solved===true});known.add(k)}
+    });
+    return base;
+  }
   function markRefsSolved(refs){
     if(!Array.isArray(refs)||!refs.length)return false;
     const all=stored();let changed=false;
@@ -13875,17 +13945,17 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
       const pos=all.findIndex(s=>String(s?.id||'')===String(ref.serviceId||''));
       if(pos<0)return;
       const service=all[pos];
-      let entries=Array.isArray(service.incidentsEntries)
-        ? service.incidentsEntries.map(x=>x)
-        : allEntries(service,'incidents').map(x=>({text:x.text,solved:x.solved}));
+      const entries=writeableIncidentEntries(service);
+      const wanted=normalizeText(ref.text);
       let index=Number(ref.index);
-      if(index<0||index>=entries.length){
-        index=entries.findIndex(x=>normalizeText(x&&typeof x==='object'?(x.text??x.value??x.description??''):x)===normalizeText(ref.text));
+      const textAt=i=>normalizeText(entries[i]&&typeof entries[i]==='object'?(entries[i].text??entries[i].value??entries[i].description??''):entries[i]);
+      if(!Number.isInteger(index)||index<0||index>=entries.length||textAt(index)!==wanted){
+        index=entries.findIndex((x,i)=>textAt(i)===wanted && !(x&&typeof x==='object'&&x.solved===true));
       }
       if(index<0||index>=entries.length)return;
       const old=entries[index];
       const text=old&&typeof old==='object'?String(old.text??old.value??old.description??'').trim():String(old??'').trim();
-      if(!text||normalizeText(text)!==normalizeText(ref.text))return;
+      if(!text||normalizeText(text)!==wanted)return;
       if(old&&typeof old==='object'&&old.solved===true)return;
       entries[index]=old&&typeof old==='object'?{...old,solved:true}:{text,solved:true};
       all[pos]={...service,incidentsEntries:entries,incidents:entries.map(x=>String(x&&typeof x==='object'?(x.text??x.value??x.description??''):x).trim()).filter(Boolean).join('\n')};
@@ -13935,6 +14005,7 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
   }
   function show(items){
     if(!items.length)return;
+    window.__argosBranchVisitActiveListsV10=[];
     close();
     const overlay=document.createElement('div');
     overlay.id='argosBranchVisitOverlay';
@@ -13954,6 +14025,8 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
         const k=normalizeText(i.text);if(seen.has(k))return;seen.add(k);
         active.push({text:i.text,refs:[{serviceId:String(x.service?.id||''),index:i.index,text:i.text}],type:'current'});
       });
+      if(!window.__argosBranchVisitActiveListsV10)window.__argosBranchVisitActiveListsV10=[];
+      window.__argosBranchVisitActiveListsV10[cardIndex]=active;
       return `<div class="argos-branch-visit-card" data-v10-card="${cardIndex}">
         <strong>Serie ${esc(x.series)} · Rama ${esc(x.branch)}</strong>
         <span>${x.isNew?'Primera vez registrada':'Último acceso que la viste: '+esc(dateLabel(x.previous[x.previous.length-1]))}</span>
@@ -13968,15 +14041,13 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
       if(!input.checked)return;
       const cardIndex=Number(input.dataset.v10Card);
       const incidentIndex=Number(input.dataset.v10Incident);
-      const item=items[cardIndex];
-      if(!item){input.checked=false;return}
-      const historical=pendingIncidents(item.previous);
-      const current=allEntries(item.service,'incidents').filter(i=>!i.solved);
-      const seen=new Set(),active=[];
-      historical.forEach(g=>{const k=normalizeText(g.text);if(seen.has(k))return;seen.add(k);active.push({text:g.text,refs:g.refs})});
-      current.forEach(i=>{const k=normalizeText(i.text);if(seen.has(k))return;seen.add(k);active.push({text:i.text,refs:[{serviceId:String(item.service?.id||''),index:i.index,text:i.text}]})});
+      const active=window.__argosBranchVisitActiveListsV10?.[cardIndex]||[];
       const target=active[incidentIndex];
-      if(!target||!markRefsSolved(target.refs)){input.checked=false;return}
+      if(!target||!markRefsSolved(target.refs)){
+        input.checked=false;
+        if(typeof toast==='function')toast('No se ha podido marcar la incidencia como solventada');
+        return;
+      }
       input.closest('.argos-branch-incident-old')?.remove();
       const card=input.closest('.argos-branch-visit-card');
       if(card&&!card.querySelector('[data-v10-incident]')){
