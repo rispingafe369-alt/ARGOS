@@ -41659,58 +41659,56 @@ document.addEventListener("DOMContentLoaded",()=>{refreshHome();renderHistory();
     if(!validMatricula(next))throw new Error('La nueva matrícula debe tener exactamente 7 números.');
     if(next===previous)throw new Error('La matrícula nueva coincide con la actual.');
 
-    const oldEmail=String(currentUser.email||matriculaEmail(previous));
-    const newEmail=matriculaEmail(next);
-    const oldPassword=matriculaPassword(previous);
-    const newPassword=matriculaPassword(next);
-    const oldMetadata=currentUser.user_metadata&&typeof currentUser.user_metadata==='object'
-      ? {...currentUser.user_metadata}
-      : {matricula:previous};
-
-    // Primero actualizamos las credenciales de Auth. Si Supabase exige confirmar
-    // el correo ficticio de ARGOS, detectamos el cambio pendiente y revertimos
-    // contraseña/metadatos para que el acceso actual siga funcionando.
-    const {data,error}=await client.auth.updateUser({
-      email:newEmail,
-      password:newPassword,
-      data:{...oldMetadata,matricula:next}
+    // La Edge Function actualiza Auth y argos_users en el servidor,
+    // conservando el mismo user_id y sin modificar el campo data.
+    // En este proyecto la función quedó desplegada con el nombre swift-worker.
+    const {data,error}=await client.functions.invoke('swift-worker',{
+      body:{nuevaMatricula:next}
     });
-    if(error)throw error;
 
-    const updatedUser=data?.user||null;
-    const actualEmail=String(updatedUser?.email||'').toLowerCase();
-    const pendingEmail=String(updatedUser?.new_email||'').toLowerCase();
-    if(pendingEmail || actualEmail!==newEmail.toLowerCase()){
-      let rollbackError=null;
-      try{
-        const rollback=await client.auth.updateUser({password:oldPassword,data:oldMetadata});
-        rollbackError=rollback?.error||null;
-      }catch(e){rollbackError=e}
-      const message='Supabase está exigiendo confirmar el correo nuevo. Como ARGOS utiliza un correo interno que no recibe mensajes, no se ha aplicado el cambio. Desactiva la confirmación de cambios de correo en Supabase Auth y vuelve a intentarlo.';
-      if(rollbackError)throw new Error(message+' No se ha podido verificar la reversión automática; conserva la sesión abierta y no cierres sesión.');
-      throw new Error(message);
+    if(error){
+      let detail=String(error.message||'No se ha podido contactar con la función de cambio de matrícula.');
+      const response=error.context;
+      if(response&&typeof response.clone==='function'){
+        try{
+          const payload=await response.clone().json();
+          detail=String(payload?.error||payload?.message||detail);
+        }catch(e){}
+      }
+      throw new Error(detail);
     }
 
-    const {data:row,error:rowError}=await client
-      .from(DATA_TABLE)
-      .update({matricula:next,updated_at:new Date().toISOString()})
-      .eq('user_id',currentUser.id)
-      .select('matricula,user_id')
-      .maybeSingle();
-
-    if(rowError || !row){
-      let rollbackError=null;
-      try{
-        const rollback=await client.auth.updateUser({email:oldEmail,password:oldPassword,data:oldMetadata});
-        rollbackError=rollback?.error||null;
-      }catch(e){rollbackError=e}
-      const message='No se ha podido actualizar la matrícula en la base de datos. '+(rollbackError?'La reversión automática de las credenciales también ha fallado; mantén esta sesión abierta.':'Se han restaurado las credenciales anteriores.');
-      throw new Error(message);
+    if(!data||data.ok!==true){
+      throw new Error(String(data?.error||'Supabase no ha confirmado el cambio de matrícula.'));
     }
 
-    currentUser=updatedUser;
-    const {data:verifiedData}=await client.auth.getUser();
-    if(verifiedData?.user)currentUser=verifiedData.user;
+    const matriculaConfirmada=digits(data.matricula||'');
+    if(matriculaConfirmada!==next){
+      throw new Error('La función no ha devuelto la matrícula esperada. No cierres la sesión y solicita revisión.');
+    }
+
+    // Actualizar el estado local sin cerrar la sesión. El UUID del usuario
+    // no cambia; solo se actualizan matrícula y correo interno mostrados.
+    const emailNuevo=String(data.email||matriculaEmail(next));
+    currentUser={
+      ...currentUser,
+      email:emailNuevo,
+      user_metadata:{
+        ...(currentUser.user_metadata&&typeof currentUser.user_metadata==='object'?currentUser.user_metadata:{}),
+        email:emailNuevo,
+        matricula:next
+      }
+    };
+
+    // Pedimos el perfil Auth actualizado al servidor. Si la lectura no está
+    // disponible momentáneamente, mantenemos el estado confirmado por la función.
+    try{
+      const refreshed=await client.auth.getUser();
+      if(!refreshed.error&&refreshed.data?.user)currentUser=refreshed.data.user;
+    }catch(e){
+      console.warn('ARGOS · matrícula actualizada; no se pudo refrescar el perfil Auth:',e);
+    }
+
     const current=$id('argosCurrentMatricula');
     if(current)current.textContent=next;
     const loginInput=$id('argosMatricula');
