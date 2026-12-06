@@ -41641,6 +41641,87 @@ document.addEventListener("DOMContentLoaded",()=>{refreshHome();renderHistory();
     await updateCloudData({profile:clean});
   }
 
+  function setMatriculaMessage(message,type=''){
+    const el=$id('argosChangeMatriculaMessage');
+    if(!el)return;
+    el.textContent=message||'';
+    el.className='argos-matricula-message'+(type?' '+type:'');
+  }
+
+  function currentMatricula(){
+    return String(currentUser?.user_metadata?.matricula||'').trim();
+  }
+
+  async function changeMatriculaAccess(value){
+    const next=digits(value);
+    const previous=currentMatricula();
+    if(!client||!currentUser||!ready)throw new Error('Inicia sesión para cambiar la matrícula.');
+    if(!validMatricula(next))throw new Error('La nueva matrícula debe tener exactamente 7 números.');
+    if(next===previous)throw new Error('La matrícula nueva coincide con la actual.');
+
+    const oldEmail=String(currentUser.email||matriculaEmail(previous));
+    const newEmail=matriculaEmail(next);
+    const oldPassword=matriculaPassword(previous);
+    const newPassword=matriculaPassword(next);
+    const oldMetadata=currentUser.user_metadata&&typeof currentUser.user_metadata==='object'
+      ? {...currentUser.user_metadata}
+      : {matricula:previous};
+
+    // Primero actualizamos las credenciales de Auth. Si Supabase exige confirmar
+    // el correo ficticio de ARGOS, detectamos el cambio pendiente y revertimos
+    // contraseña/metadatos para que el acceso actual siga funcionando.
+    const {data,error}=await client.auth.updateUser({
+      email:newEmail,
+      password:newPassword,
+      data:{...oldMetadata,matricula:next}
+    });
+    if(error)throw error;
+
+    const updatedUser=data?.user||null;
+    const actualEmail=String(updatedUser?.email||'').toLowerCase();
+    const pendingEmail=String(updatedUser?.new_email||'').toLowerCase();
+    if(pendingEmail || actualEmail!==newEmail.toLowerCase()){
+      let rollbackError=null;
+      try{
+        const rollback=await client.auth.updateUser({password:oldPassword,data:oldMetadata});
+        rollbackError=rollback?.error||null;
+      }catch(e){rollbackError=e}
+      const message='Supabase está exigiendo confirmar el correo nuevo. Como ARGOS utiliza un correo interno que no recibe mensajes, no se ha aplicado el cambio. Desactiva la confirmación de cambios de correo en Supabase Auth y vuelve a intentarlo.';
+      if(rollbackError)throw new Error(message+' No se ha podido verificar la reversión automática; conserva la sesión abierta y no cierres sesión.');
+      throw new Error(message);
+    }
+
+    const {data:row,error:rowError}=await client
+      .from(DATA_TABLE)
+      .update({matricula:next,updated_at:new Date().toISOString()})
+      .eq('user_id',currentUser.id)
+      .select('matricula,user_id')
+      .maybeSingle();
+
+    if(rowError || !row){
+      let rollbackError=null;
+      try{
+        const rollback=await client.auth.updateUser({email:oldEmail,password:oldPassword,data:oldMetadata});
+        rollbackError=rollback?.error||null;
+      }catch(e){rollbackError=e}
+      const message='No se ha podido actualizar la matrícula en la base de datos. '+(rollbackError?'La reversión automática de las credenciales también ha fallado; mantén esta sesión abierta.':'Se han restaurado las credenciales anteriores.');
+      throw new Error(message);
+    }
+
+    currentUser=updatedUser;
+    const {data:verifiedData}=await client.auth.getUser();
+    if(verifiedData?.user)currentUser=verifiedData.user;
+    const current=$id('argosCurrentMatricula');
+    if(current)current.textContent=next;
+    const loginInput=$id('argosMatricula');
+    if(loginInput)loginInput.value=next;
+    const nextInput=$id('argosNewMatricula');
+    if(nextInput)nextInput.value='';
+    return true;
+  }
+
+  window.argosChangeMatricula=changeMatriculaAccess;
+
   // Exponer solo las funciones necesarias para que el perfil de la interfaz
   // se guarde explícitamente en Supabase, sin depender de localStorage.
   window.argosSaveProfileCloud=saveCloudProfile;
@@ -41652,6 +41733,8 @@ document.addEventListener("DOMContentLoaded",()=>{refreshHome();renderHistory();
     const job=$id('userJob');
     const welcomeName=$id('welcomeName');
     const welcomeDescription=$id('welcomeDescription');
+    const currentMatriculaLabel=$id('argosCurrentMatricula');
+    if(currentMatriculaLabel)currentMatriculaLabel.textContent=currentMatricula()||'—';
     if(name)name.value=p.name;
     if(job)job.value=p.job;
     if(welcomeName)welcomeName.textContent=p.name?'Hola '+p.name:'Hola';
@@ -41821,6 +41904,36 @@ document.addEventListener("DOMContentLoaded",()=>{refreshHome();renderHistory();
       if(e.key==='Enter')mode==='register'?register():login();
     });
     $id('argosLogout')?.addEventListener('click',logout);
+    $id('argosNewMatricula')?.addEventListener('input',e=>{
+      e.target.value=digits(e.target.value);
+      if(e.target.value.length===7)setMatriculaMessage('');
+    });
+    $id('argosChangeMatriculaBtn')?.addEventListener('click',async()=>{
+      const input=$id('argosNewMatricula');
+      const button=$id('argosChangeMatriculaBtn');
+      const next=digits(input?.value||'');
+      if(!validMatricula(next)){
+        setMatriculaMessage('Introduce una matrícula de 7 números.','error');
+        input?.focus();
+        return;
+      }
+      if(next===currentMatricula()){
+        setMatriculaMessage('La matrícula nueva coincide con la actual.','error');
+        return;
+      }
+      if(!window.confirm('¿Cambiar la matrícula de acceso de ARGOS?\n\nLa nueva matrícula será también la que tendrás que introducir al iniciar sesión. Tus servicios no se eliminarán.'))return;
+      if(button)button.disabled=true;
+      setMatriculaMessage('Actualizando matrícula y credenciales…');
+      try{
+        await changeMatriculaAccess(next);
+        setMatriculaMessage('Matrícula y acceso actualizados correctamente.','ok');
+      }catch(error){
+        console.error('ARGOS V4 · cambio de matrícula:',error);
+        setMatriculaMessage(String(error?.message||'No se ha podido cambiar la matrícula.'),'error');
+      }finally{
+        if(button)button.disabled=false;
+      }
+    });
 
     const {data,error}=await client.auth.getSession();
     if(error){console.error('ARGOS V68 · sesión:',error);return}
