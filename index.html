@@ -11439,13 +11439,98 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     return null;
   }
 
-  function resolve(series,vehicle='',branch=''){
+  function resolve(series,vehicle='',branch='',subserie=''){
     const s=text(series);
     const v=text(vehicle);
     const b=text(branch);
     if(!s)return null;
 
-    /* 1. Rama explícita: la rama tiene prioridad. */
+    /*
+     * Serie 453: vehículo/subserie antes que rama.
+     * TL100 (units) y TL200 (unitsTL200) comparten los números de rama 1-24.
+     * Por tanto, resolver solo por rama seleccionaba siempre la primera colección
+     * (4 coches), aunque el vehículo introducido perteneciera al TL200 (8 coches).
+     * Además, el código base 001 es ambiguo; para TL200 se conserva el identificador
+     * inequívoco 601-655 al volver a abrir la ficha.
+     */
+    if(norm(s)==='453'){
+      const hintText=text(subserie).toLowerCase();
+      const hintedVariant=/tl200|453\.6|8\s*coches/.test(hintText)?'8':
+        (/tl100|453\.0|4\s*coches/.test(hintText)?'4':'');
+
+      const make453Resolved=(unit,variant='')=>{
+        if(!unit)return null;
+        const info=[unit?.cocheTipo,unit?.subserie,unit?.numeroCoches,unit?.modelo,unit?.tipoMaterial].map(x=>String(x??'')).join(' ').toLowerCase();
+        const isTL200=variant ? variant==='8' : /tl200|453\.6|8\s*coches/.test(info);
+        const branchNumber=Number(norm(unit?.rama||b));
+        const canonicalVehicle=isTL200 && Number.isFinite(branchNumber) && branchNumber>0
+          ? String(branchNumber+600)
+          : (text(unit?.vehiculoBase)||v||String(branchNumber||''));
+        return {
+          series:s,
+          vehicle:canonicalVehicle,
+          branch:window.ARGOS_NORMALIZE_BRANCH(unit?.rama||b),
+          unit
+        };
+      };
+
+      const find453ByVariant=(branchValue,variant)=>{
+        const branchKey=norm(branchValue);
+        const branchNumber=Number(branchKey);
+        if(!branchKey||!Number.isFinite(branchNumber)||branchNumber<1)return null;
+        try{
+          const data=(typeof fleet!=='undefined'&&fleet?.['453'])?fleet['453']:(window.fleet?.['453']||null);
+          const collection=variant==='8'?data?.unitsTL200:data?.units;
+          const unit=collection?.[String(branchNumber)] || Object.values(collection||{}).find(item=>norm(item?.rama)===branchKey);
+          return make453Resolved(unit,variant);
+        }catch(e){
+          console.warn('ARGOS V74 · selección de composición 453:',e);
+          return null;
+        }
+      };
+
+      let byVehicle=null;
+      if(v){
+        try{if(typeof getFleetUnit==='function')byVehicle=getFleetUnit(s,v)}catch(e){
+          console.warn('ARGOS V74 · vehículo serie 453:',e);
+        }
+      }
+
+      if(byVehicle){
+        const resolvedInfo=[byVehicle?.cocheTipo,byVehicle?.subserie,byVehicle?.numeroCoches,byVehicle?.modelo].map(x=>String(x??'')).join(' ').toLowerCase();
+        const detectedVariant=/tl200|453\.6|8\s*coches/.test(resolvedInfo)?'8':'4';
+        if(hintedVariant && hintedVariant!==detectedVariant){
+          const corrected=find453ByVariant(byVehicle?.rama||b,hintedVariant);
+          if(corrected)return corrected;
+        }
+        return make453Resolved(byVehicle,detectedVariant);
+      }
+
+      if(hintedVariant && b){
+        const byHint=find453ByVariant(b,hintedVariant);
+        if(byHint)return byHint;
+      }
+
+      if(v){
+        const direct=directByVehicle(s,v);
+        if(direct){
+          const info=[direct.unit?.subserie,direct.unit?.numeroCoches,direct.unit?.modelo].map(x=>String(x??'')).join(' ').toLowerCase();
+          const detectedVariant=/tl200|453\.6|8\s*coches/.test(info)?'8':'4';
+          const hinted=hintedVariant && hintedVariant!==detectedVariant
+            ? find453ByVariant(direct.unit?.rama||b,hintedVariant)
+            : null;
+          return hinted||make453Resolved(direct.unit,detectedVariant);
+        }
+      }
+
+      if(b){
+        const byBranch=directByBranch(s,b);
+        if(byBranch)return make453Resolved(byBranch.unit,'4');
+      }
+      return null;
+    }
+
+    /* Para el resto de series se mantiene la prioridad histórica de la rama. */
     if(b){
       const byBranch=directByBranch(s,b);
       if(byBranch){
@@ -11460,7 +11545,6 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
       }
     }
 
-    /* 2. Vehículo: usa exactamente el resolvedor principal de ARGOS. */
     if(v){
       try{
         if(typeof getFleetUnit==='function'){
@@ -11482,7 +11566,6 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
 
     return null;
   }
-
   window.argosResolveFichaV74=resolve;
 
   /*
@@ -11500,7 +11583,8 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
         resolved=resolve(
           series,
           text(vehicle)||text(service?.vehicle),
-          text(service?.branch)
+          text(service?.branch),
+          text(service?.subserie)
         );
       }catch(e){ console.warn('ARGOS V74 · resolución de ficha:',e); }
 
