@@ -35816,7 +35816,12 @@ function argosFleetUnitByBranch(series,branch,vehicle=""){
   if(!b)return null;
   try{
     const data=fleet?.[s];
-    const units=Object.values(data?.units||{});
+    // Algunas series guardan subseries en colecciones adicionales (p. ej. 453.6).
+    // Se consultan todas las colecciones de unidades sin modificar los datos originales.
+    const units=[
+      ...Object.values(data?.units||{}),
+      ...Object.values(data?.unitsTL200||{})
+    ];
 
     // Si conocemos el vehículo, debe mandar el vehículo exacto sobre la rama.
     // Esto es imprescindible en la 333, donde 104 y 404 son ambos Rama 4.
