@@ -4996,11 +4996,13 @@ body.argos-authenticated .argos-auth-screen{display:none!important;}
     // Reutiliza la flota global que ya utiliza ARGOS. No crea ni modifica datos.
     try{
       const data=(typeof fleet!=='undefined') ? fleet[s] : null;
-      const units=data?.units||{};
-      for(const [key,unit] of Object.entries(units)){
-        const unitBranch=window.ARGOS_NORMALIZE_BRANCH(unit?.rama??'');
-        if(unitBranch && unitBranch===window.ARGOS_NORMALIZE_BRANCH(b)){
-          return {branch:unitBranch,vehicle:String(unit.vehiculoBase||key),record:unit};
+      const collections=[data?.units,data?.unitsTL200];
+      for(const units of collections){
+        for(const [key,unit] of Object.entries(units||{})){
+          const unitBranch=window.ARGOS_NORMALIZE_BRANCH(unit?.rama??key);
+          if(unitBranch && unitBranch===window.ARGOS_NORMALIZE_BRANCH(b)){
+            return {branch:unitBranch,vehicle:String(unit.vehiculoBase||key),record:unit};
+          }
         }
       }
     }catch(e){
@@ -5322,6 +5324,8 @@ window.showScreen=function(id){
     if(!form||!series||!vehicle||!branch)return;
 
     const digits=v=>String(v??'').replace(/\D/g,'');
+    // Igualamos 5, 05 y 005 como la misma rama, manteniendo el formato visible actual.
+    const branchKey=v=>digits(v).replace(/^0+/,'')||'';
     let manual=false;
 
     function setBranchManualUI(){
@@ -5344,13 +5348,22 @@ window.showScreen=function(id){
 
     function findBranchUnit(seriesValue,branchValue){
       try{
-        const s=digits(seriesValue);
-        const b=digits(branchValue);
+        const s=branchKey(seriesValue);
+        const b=branchKey(branchValue);
+        if(!s||!b)return null;
         const data=(typeof fleet!=='undefined')?fleet[s]:null;
-        const units=data?.units||{};
-        for(const [key,unit] of Object.entries(units)){
-          if(digits(unit?.rama)===b){
-            return {branch:window.ARGOS_NORMALIZE_BRANCH(unit.rama),vehicle:String(unit.vehiculoBase||key)};
+        // unitsTL200 cubre la subserie 453.6; las demás series usan units.
+        const collections=[data?.units,data?.unitsTL200];
+        for(const units of collections){
+          for(const [key,unit] of Object.entries(units||{})){
+            const unitBranch=branchKey(unit?.rama??key);
+            if(unitBranch===b){
+              return {
+                branch:window.ARGOS_NORMALIZE_BRANCH(unit?.rama??key),
+                vehicle:String(unit?.vehiculoBase||key),
+                unit
+              };
+            }
           }
         }
       }catch(e){}
@@ -5527,23 +5540,26 @@ window.showScreen=function(id){
 
   const digits=v=>String(v??'').replace(/\D/g,'');
   const normSeries=v=>digits(v).replace(/^0+/,'')||'';
+  const normBranch=v=>digits(v).replace(/^0+/,'')||'';
 
   function findUnitByBranch(series, branch){
     const s=normSeries(series);
-    const b=digits(branch);
+    const b=normBranch(branch);
     if(!s||!b)return null;
 
     try{
       if(typeof fleet==='undefined')return null;
       const data=fleet[s];
-      const units=data?.units||{};
+      const collections=[data?.units,data?.unitsTL200];
 
-      for(const [key,unit] of Object.entries(units)){
-        if(digits(unit?.rama)===b){
-          return {
-            unit,
-            vehicle:String(unit?.vehiculoBase||key||'')
-          };
+      for(const units of collections){
+        for(const [key,unit] of Object.entries(units||{})){
+          if(normBranch(unit?.rama??key)===b){
+            return {
+              unit,
+              vehicle:String(unit?.vehiculoBase||key||'')
+            };
+          }
         }
       }
     }catch(e){
@@ -6734,8 +6750,10 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
       const data=(typeof fleet!=='undefined'&&fleet[series])
         ? fleet[series]
         : (window.fleet?.[series]||null);
-      const units=data?.units||{};
-      const entries=Object.entries(units);
+      const entries=[
+        ...Object.entries(data?.units||{}),
+        ...Object.entries(data?.unitsTL200||{})
+      ];
 
       /* 1. La rama manda: permite recuperar el vehículo aunque vehicle esté vacío. */
       if(branch){
@@ -8674,14 +8692,14 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     try{
       const source=(typeof fleet!=='undefined')?fleet:(window.fleet||{});
       const data=source?.[series];
-      const units=data?.units||{};
+      const collections=[data?.units,data?.unitsTL200];
       const seen=new Set();
-      Object.values(units).forEach(unit=>{
+      collections.forEach(units=>Object.values(units||{}).forEach(unit=>{
         const raw=String(unit?.rama??'').trim();
         if(!raw)return;
         const clean=norm(raw);
         if(clean!=='0')seen.add(clean);
-      });
+      }));
       return [...seen].sort((a,b)=>Number(a)-Number(b));
     }catch(e){
       console.warn('ARGOS Biblioteca: no se pudieron leer las ramas',e);
@@ -9536,14 +9554,21 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
   function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function digits(v){return String(v??'').replace(/\D/g,'')}
   function seriesNorm(v){return digits(v).replace(/^0+/,'')||''}
+  function branchNorm(v){return digits(v).replace(/^0+/,'')||''}
+  function unitCollections(data){return [data?.units,data?.unitsTL200].filter(Boolean)}
 
   function findUnitByBranch(series,branch){
     try{
       if(typeof fleet==='undefined')return null;
-      const units=fleet[seriesNorm(series)]?.units||{};
-      const b=digits(branch);
-      for(const [key,unit] of Object.entries(units)){
-        if(digits(unit?.rama)===b)return {vehicle:String(unit?.vehiculoBase||key||''),branch:window.ARGOS_NORMALIZE_BRANCH(unit?.rama||branch)};
+      const data=fleet[seriesNorm(series)];
+      const b=branchNorm(branch);
+      if(!data||!b)return null;
+      for(const units of unitCollections(data)){
+        for(const [key,unit] of Object.entries(units||{})){
+          if(branchNorm(unit?.rama??key)===b){
+            return {vehicle:String(unit?.vehiculoBase||key||''),branch:window.ARGOS_NORMALIZE_BRANCH(unit?.rama??branch)};
+          }
+        }
       }
     }catch(e){console.warn('ARGOS V22 · rama:',e)}
     return null;
@@ -9552,16 +9577,18 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
   function findUnitByVehicle(series,vehicle){
     try{
       if(typeof fleet==='undefined')return null;
-      const units=fleet[seriesNorm(series)]?.units||{};
+      const data=fleet[seriesNorm(series)];
       const v=digits(vehicle);
-      if(!v)return null;
+      if(!data||!v)return null;
 
-      for(const [key,unit] of Object.entries(units)){
-        const base=digits(unit?.vehiculoBase||'');
-        const keyDigits=digits(key);
-        const searchCodes=Array.isArray(unit?.searchCodes)?unit.searchCodes.map(digits):[];
-        if((base&&base===v)||(keyDigits&&keyDigits===v)||searchCodes.includes(v)){
-          return {vehicle:String(unit?.vehiculoBase||key||vehicle),branch:window.ARGOS_NORMALIZE_BRANCH(unit?.rama)};
+      for(const units of unitCollections(data)){
+        for(const [key,unit] of Object.entries(units||{})){
+          const base=digits(unit?.vehiculoBase||'');
+          const keyDigits=digits(key);
+          const searchCodes=Array.isArray(unit?.searchCodes)?unit.searchCodes.map(digits):[];
+          if((base&&base===v)||(keyDigits&&keyDigits===v)||searchCodes.includes(v)){
+            return {vehicle:String(unit?.vehiculoBase||key||vehicle),branch:window.ARGOS_NORMALIZE_BRANCH(unit?.rama)};
+          }
         }
       }
     }catch(e){console.warn('ARGOS V23 · vehículo:',e)}
@@ -11359,17 +11386,23 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
   function getUnits(series){
     try{
       const s=norm(series);
-      if(typeof fleet!=='undefined' && fleet?.[s]?.units) return fleet[s].units;
-      if(window.fleet?.[s]?.units) return window.fleet[s].units;
+      const data=(typeof fleet!=='undefined'&&fleet?.[s])?fleet[s]:(window.fleet?.[s]||null);
+      if(!data)return [];
+      // Mantener primero units (TL100) y añadir después unitsTL200 (453.6).
+      // Las parejas permiten conservar claves repetidas sin crear códigos artificiales.
+      return [
+        ...Object.entries(data.units||{}),
+        ...Object.entries(data.unitsTL200||{})
+      ];
     }catch(e){ console.warn('ARGOS V74 · lectura de flota:',e); }
-    return {};
+    return [];
   }
 
   function directByBranch(series,branch){
     const b=norm(branch);
     if(!b)return null;
     const units=getUnits(series);
-    for(const [key,unit] of Object.entries(units)){
+    for(const [key,unit] of units){
       if(norm(unit?.rama)===b){
         return {
           key:String(key),
@@ -11386,7 +11419,7 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     const v=norm(vehicle);
     if(!v)return null;
     const units=getUnits(series);
-    for(const [key,unit] of Object.entries(units)){
+    for(const [key,unit] of units){
       const codes=[
         key,
         unit?.vehiculoBase,
@@ -13693,11 +13726,15 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     }
     if(!branch&&series&&vehicle&&typeof fleet!=='undefined'){
       try{
-        const units=fleet[norm(series)]?.units||{};
+        const data=fleet[norm(series)];
+        const collections=[data?.units,data?.unitsTL200];
         const v=norm(vehicle);
-        for(const [k,u] of Object.entries(units)){
-          const codes=[k,u?.vehiculoBase,u?.numero,...(Array.isArray(u?.searchCodes)?u.searchCodes:[])].map(norm).filter(Boolean);
-          if(v&&codes.includes(v)){branch=String(u?.rama||'');break}
+        for(const units of collections){
+          for(const [k,u] of Object.entries(units||{})){
+            const codes=[k,u?.vehiculoBase,u?.numero,...(Array.isArray(u?.searchCodes)?u.searchCodes:[])].map(norm).filter(Boolean);
+            if(v&&codes.includes(v)){branch=String(u?.rama||'');break}
+          }
+          if(branch)break;
         }
       }catch(e){}
     }
@@ -13787,10 +13824,14 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     let vehicle=String(c?.vehicle||service.vehicle||'').trim();
     if(!vehicle&&typeof fleet!=='undefined'){
       try{
-        const units=fleet[norm(series)]?.units||{};
+        const data=fleet[norm(series)];
         const target=norm(c?.branch||service.branch);
-        for(const [k,u] of Object.entries(units)){
-          if(norm(u?.rama)===target){vehicle=String(u?.vehiculoBase||k||'');break}
+        const collections=[data?.units,data?.unitsTL200];
+        for(const units of collections){
+          for(const [k,u] of Object.entries(units||{})){
+            if(norm(u?.rama??k)===target){vehicle=String(u?.vehiculoBase||k||'');break}
+          }
+          if(vehicle)break;
         }
       }catch(e){}
     }
@@ -14045,11 +14086,15 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
 
     if(!branch&&series&&vehicle&&typeof window.fleet!=='undefined'){
       try{
-        const units=window.fleet?.[digits(series)]?.units||{};
+        const data=window.fleet?.[digits(series)];
+        const collections=[data?.units,data?.unitsTL200];
         const v=digits(vehicle);
-        for(const [k,u] of Object.entries(units)){
-          const codes=[k,u?.vehiculoBase,u?.numero,...(Array.isArray(u?.searchCodes)?u.searchCodes:[])].map(digits).filter(Boolean);
-          if(v&&codes.includes(v)){branch=String(u?.rama||'');break;}
+        for(const units of collections){
+          for(const [k,u] of Object.entries(units||{})){
+            const codes=[k,u?.vehiculoBase,u?.numero,...(Array.isArray(u?.searchCodes)?u.searchCodes:[])].map(digits).filter(Boolean);
+            if(v&&codes.includes(v)){branch=String(u?.rama||'');break;}
+          }
+          if(branch)break;
         }
       }catch(e){}
     }
@@ -16475,11 +16520,15 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
     }
     if(!branch&&series&&vehicle&&typeof fleet!=='undefined'){
       try{
-        const units=fleet[norm(series)]?.units||{};
+        const data=fleet[norm(series)];
+        const collections=[data?.units,data?.unitsTL200];
         const v=norm(vehicle);
-        for(const [k,u] of Object.entries(units)){
-          const codes=[k,u?.vehiculoBase,u?.numero,...(Array.isArray(u?.searchCodes)?u.searchCodes:[])].map(norm).filter(Boolean);
-          if(v&&codes.includes(v)){branch=String(u?.rama||'');break}
+        for(const units of collections){
+          for(const [k,u] of Object.entries(units||{})){
+            const codes=[k,u?.vehiculoBase,u?.numero,...(Array.isArray(u?.searchCodes)?u.searchCodes:[])].map(norm).filter(Boolean);
+            if(v&&codes.includes(v)){branch=String(u?.rama||'');break}
+          }
+          if(branch)break;
         }
       }catch(e){}
     }
