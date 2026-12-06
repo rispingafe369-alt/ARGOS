@@ -36006,8 +36006,17 @@ function saveCurrentService(e){
     branch:(($("branchValue")?.value||"").trim() || getFleetUnit($("series")?.value||"", $("vehicle")?.value||"")?.rama || ""),
     subserie:(()=>{
       const seriesValue=$("series")?.value||"";
-      const unit=getFleetUnit(seriesValue,$("vehicle")?.value||"");
-      return normalizeFleetValue(seriesValue)==="333" ? (unit?.subserie||"") : "";
+      const vehicleValue=$("vehicle")?.value||"";
+      const unit=getFleetUnit(seriesValue,vehicleValue);
+      const seriesKey=normalizeFleetValue(seriesValue);
+      if(seriesKey==="333") return unit?.subserie||"";
+      if(seriesKey==="453" && unit){
+        const details=[unit?.cocheTipo,unit?.subserie,unit?.numeroCoches,unit?.modelo].map(x=>String(x??"")).join(" ").toLowerCase();
+        return /tl200|453\.6|8\s*coches/.test(details)
+          ? "453.6 · TL200 · 8 coches"
+          : "453.0 · TL100 · 4 coches";
+      }
+      return "";
     })(),
     product:$("product")?.value||"",
     origin:$("origin")?.value.trim()||"",
@@ -36860,6 +36869,9 @@ function progressBranchIdentity(series,branch,vehicle,subserie){
   // 453 tiene dos composiciones independientes con las mismas ramas numeradas:
   // TL100 = 4 coches y TL200 = 8 coches. Ambas deben contar por separado.
   if(key==="453"){
+    const hint=String(subserie??"").toLowerCase();
+    if(/tl200|453\.6|8\s*coches/.test(hint))return "8::"+b;
+    if(/tl100|453\.0|4\s*coches/.test(hint))return "4::"+b;
     return progress453Variant(unit,vehicle)+"::"+b;
   }
 
