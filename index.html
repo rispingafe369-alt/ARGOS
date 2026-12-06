@@ -11259,17 +11259,27 @@ window.addEventListener("storage",()=>setTimeout(()=>{renderQuarterView(filtered
       const train=text(service.train??service.tren??service.number??service.numero);
       const series=text(service.series??service.serie??service.trainSeries);
       const vehicle=text(service.vehicle??service.vehiculo??service.vehicleNumber);
-      const branch=window.ARGOS_NORMALIZE_BRANCH(service.branch??service.rama);
       const composition2=service?.doubleComposition&&service?.composition2?service.composition2:null;
-      let branch2=composition2?window.ARGOS_NORMALIZE_BRANCH(composition2.branch||composition2.rama):'';
-      if(composition2&&!branch2&&composition2.series&&composition2.vehicle){
-        try{
-          const secondUnit=typeof getFleetUnit==='function'?getFleetUnit(composition2.series,composition2.vehicle):null;
-          branch2=window.ARGOS_NORMALIZE_BRANCH(secondUnit?.rama||'');
-        }catch(e){}
-      }
-      const branches=[branch,branch2].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i);
-      const branchLabel=branches.length>1?`Ramas ${branches.join(' · ')}`:(branches[0]?`Rama ${branches[0]}`:'Rama —');
+      const primaryComposition=typeof historyCompositionDetails==='function'
+        ? historyCompositionDetails(series,vehicle,service.branch??service.rama)
+        : {branch:window.ARGOS_NORMALIZE_BRANCH(service.branch??service.rama),coaches:''};
+      const branch=window.ARGOS_NORMALIZE_BRANCH(primaryComposition.branch||'');
+      const secondComposition=composition2
+        ? (typeof historyCompositionDetails==='function'
+            ? historyCompositionDetails(composition2.series||series,composition2.vehicle||composition2.vehiculo||'',composition2.branch||composition2.rama)
+            : {branch:window.ARGOS_NORMALIZE_BRANCH(composition2.branch||composition2.rama),coaches:''})
+        : null;
+      const branch2=secondComposition?window.ARGOS_NORMALIZE_BRANCH(secondComposition.branch||''):'';
+      const branchItems=[
+        ...(branch?[{branch,coaches:primaryComposition.coaches||''}]:[]),
+        ...(branch2?[{branch:branch2,coaches:secondComposition?.coaches||''}]:[])
+      ].filter((item,i,all)=>all.findIndex(other=>other.branch===item.branch&&other.coaches===item.coaches)===i);
+      const branchItemLabel=item=>`${item.branch}${item.coaches?` (${item.coaches} coches)`:''}`;
+      const branchLabel=branchItems.length>1
+        ? `Ramas ${branchItems.map(branchItemLabel).join(' · ')}`
+        : (branchItems.length===1
+            ? `Rama ${branchItems[0].branch}${branchItems[0].coaches?` · ${branchItems[0].coaches} coches`:''}`
+            : 'Rama —');
       const product=text(service.product??service.producto??service.serviceType);
       const origin=text(service.origin??service.origen);
       const destination=text(service.destination??service.destino);
